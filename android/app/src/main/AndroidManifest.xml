@@ -72,4 +72,17 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!--
+        Needed by the in-app updater (src/main/.../MainActivity.java's
+        ScanVerseUpdater inner class). When the user accepts the in-app
+        upgrade prompt we hand a content:// URI for the downloaded APK
+        to the system PackageInstaller via Intent.ACTION_VIEW; Android
+        gates that on REQUEST_INSTALL_PACKAGES being declared *and* the
+        user having granted "Install unknown apps" for our package in
+        system settings. The first install of v0.1.1+ requires the user
+        to tap through that prompt once; subsequent updates are then
+        one-tap.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-path name="my_images" path="." />
+    <!--
+        The cache-path "." mapping already covers the updates/ subdir
+        used by ScanVerseUpdater (downloads land in
+        Context.getCacheDir()/updates/scanverse-x.y.z.apk). Keeping it
+        explicit makes the intent grant clearer when audited.
+    -->
     <cache-path name="my_cache_images" path="." />
 </paths>

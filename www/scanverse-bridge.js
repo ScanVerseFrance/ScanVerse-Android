@@ -53,7 +53,13 @@
   const SITE_URL = 'https://www.scanverse.online';
   const DISCORD_INVITE_URL = 'https://discord.gg/scanverse';
   const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
-  const APP_VERSION = '0.1.0';
+  const APP_VERSION = '0.1.1';
+  // GitHub Releases feed — the in-app updater polls this once at boot
+  // and proposes the user to download + install when a newer .apk asset
+  // is available. Matches the APK release naming in the workflow:
+  // ScanVerse-${version}.apk.
+  const RELEASES_API = 'https://api.github.com/repos/ScanVerseFrance/ScanVerse-Android/releases/latest';
+  const RELEASES_PAGE = 'https://github.com/ScanVerseFrance/ScanVerse-Android/releases/latest';
 
   // Map of frontend `sort` values to UI labels — kept in sync with the
   // desktop routes.js and the React filter component.
@@ -575,62 +581,65 @@
   const token = Prefs.get(PREF_TOKEN);
   if (token) gateway.setToken(token);
 
-  // ── Title bar + settings overlay ─────────────────────────────────────
-  // Both are injected into every scanverse.online page. The bar matches
-  // the desktop wrapper's visual style (Syne 800 logo on the left, gear
-  // on the right that opens the settings modal). Drag region doesn't
-  // apply on Android — the bar is just a 38 px slab the user can tap.
-  const TITLE_BAR_HEIGHT = 38;
-
+  // ── Floating gear + settings overlay ─────────────────────────────────
+  // The previous build painted a full-width title bar above the site —
+  // user feedback: it ate vertical space and hurt reader readability.
+  // We replaced it with a single ~36px gear icon pinned to the top-right
+  // of the viewport. The gear sits over the page content (z-index max)
+  // but stays out of the way: semi-transparent until tapped, and small
+  // enough that the site's own navbar can still be reached underneath.
+  //
+  // A tiny status dot is layered on the gear so the user still sees at
+  // a glance whether Discord RPC is connected (green) / connecting
+  // (orange) / failed (red) — without needing to open settings.
   function injectChrome() {
-    if (document.getElementById('sv-titlebar')) return;
+    if (document.getElementById('sv-fab')) return;
     const style = document.createElement('style');
     style.textContent = `
-      :root { --sv-titlebar-height: ${TITLE_BAR_HEIGHT}px; }
-      body { padding-top: ${TITLE_BAR_HEIGHT}px !important; }
+      /* Don't reserve any vertical space — the FAB is floating. */
 
-      #sv-titlebar {
-        position: fixed; top: 0; left: 0; right: 0;
-        height: ${TITLE_BAR_HEIGHT}px;
+      #sv-fab {
+        position: fixed;
+        top: calc(env(safe-area-inset-top, 0px) + 10px);
+        right: calc(env(safe-area-inset-right, 0px) + 12px);
+        width: 36px; height: 36px;
         z-index: 2147483647;
-        display: flex; align-items: center; gap: 10px;
-        padding: 0 14px;
-        background: #0a0a0f;
-        border-bottom: 1px solid rgba(255,255,255,0.06);
-        font-family: 'Syne', system-ui, -apple-system, 'Roboto', sans-serif;
-        color: #f0f0f5;
+        display: flex; align-items: center; justify-content: center;
+        border-radius: 50%;
+        background: rgba(10, 10, 15, 0.72);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        color: #c4b5fd;
+        opacity: 0.55;
+        transition: opacity 0.16s, background 0.16s, transform 0.08s;
         user-select: none; -webkit-user-select: none;
-        padding-top: env(safe-area-inset-top);
-        height: calc(${TITLE_BAR_HEIGHT}px + env(safe-area-inset-top));
+        cursor: pointer;
       }
-      #sv-titlebar .logo { font-weight: 800; font-size: 14px; letter-spacing: -0.3px; flex-shrink: 0; }
-      #sv-titlebar .logo .accent { color: #a855f7; }
-      #sv-titlebar .divider { width: 1px; height: 16px; background: rgba(255,255,255,0.1); flex-shrink: 0; }
-      #sv-titlebar .ctx {
-        flex: 1; min-width: 0;
-        font-size: 12px; font-weight: 500; color: #9090a8;
-        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      }
-      #sv-titlebar .status-dot {
-        width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-        background: #5a5a72; box-shadow: 0 0 6px transparent;
+      #sv-fab:active { transform: scale(0.92); opacity: 1; }
+      #sv-fab.attention { opacity: 0.95; box-shadow: 0 0 14px rgba(168,85,247,0.45); }
+      @media (hover: hover) { #sv-fab:hover { opacity: 1; } }
+
+      /* The status dot is a small colored disc layered in the
+         bottom-right corner of the gear. Idle = invisible. */
+      #sv-fab .fab-dot {
+        position: absolute; right: -2px; bottom: -2px;
+        width: 10px; height: 10px; border-radius: 50%;
+        background: transparent;
+        border: 2px solid #0a0a0f;
+        box-shadow: 0 0 6px transparent;
         transition: background 0.2s, box-shadow 0.2s;
       }
-      #sv-titlebar .status-dot.connected { background: #22c55e; box-shadow: 0 0 8px rgba(34,197,94,0.5); }
-      #sv-titlebar .status-dot.connecting { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,0.5); }
-      #sv-titlebar .status-dot.invalid { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,0.5); }
-      #sv-titlebar .status-dot.error { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,0.5); }
-      #sv-titlebar .gear {
-        width: 30px; height: 30px;
-        display: flex; align-items: center; justify-content: center;
-        border-radius: 8px;
-        color: #9090a8;
-        background: transparent;
-        border: 1px solid rgba(255,255,255,0.06);
-        transition: background 0.12s, color 0.12s;
-        flex-shrink: 0;
+      #sv-fab .fab-dot.connected { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.6); }
+      #sv-fab .fab-dot.connecting { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.6); }
+      #sv-fab .fab-dot.invalid, #sv-fab .fab-dot.error { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.6); }
+      /* Update-available cue — pulse the dot violet. */
+      #sv-fab .fab-dot.update { background: #a855f7; box-shadow: 0 0 8px rgba(168,85,247,0.7); animation: sv-pulse 1.6s ease-in-out infinite; }
+
+      @keyframes sv-pulse {
+        0%, 100% { box-shadow: 0 0 6px rgba(168,85,247,0.4); }
+        50%      { box-shadow: 0 0 12px rgba(168,85,247,0.9); }
       }
-      #sv-titlebar .gear:active { background: rgba(168,85,247,0.16); color: #a855f7; }
 
       #sv-modal-backdrop {
         position: fixed; inset: 0;
@@ -725,25 +734,53 @@
       #sv-modal button.ghost { background: #18181f; color: #9090a8; border: 1px solid rgba(255,255,255,0.08); }
       #sv-modal button.danger { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
 
+      #sv-modal .update-banner {
+        background: linear-gradient(135deg, rgba(168,85,247,0.18) 0%, rgba(124,58,237,0.12) 100%);
+        border: 1px solid rgba(168,85,247,0.32);
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 14px;
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 10px;
+      }
+      #sv-modal .update-banner .uv-text { font-size: 12.5px; color: #f0f0f5; }
+      #sv-modal .update-banner .uv-text strong { color: #c4b5fd; }
+      #sv-modal .update-banner button {
+        padding: 7px 12px; font-size: 12px;
+        background: #a855f7; color: #fff; border: none;
+        border-radius: 7px; font-weight: 700;
+      }
+
+      #sv-modal .progress {
+        height: 6px; background: rgba(255,255,255,0.06);
+        border-radius: 3px; overflow: hidden; margin: 8px 0 4px;
+      }
+      #sv-modal .progress .bar {
+        height: 100%; width: 0%;
+        background: linear-gradient(90deg, #a855f7 0%, #f59e0b 100%);
+        transition: width 0.18s ease;
+      }
+      #sv-modal .progress-text {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 11px; color: #9090a8;
+      }
+
       @keyframes sv-fade { from { opacity: 0; } to { opacity: 1; } }
     `;
     document.head.appendChild(style);
 
-    const bar = document.createElement('div');
-    bar.id = 'sv-titlebar';
-    bar.innerHTML = `
-      <span class="logo">Scan<span class="accent">Verse</span></span>
-      <span class="divider"></span>
-      <span class="ctx" id="sv-tb-ctx">ScanVerse</span>
-      <span class="status-dot" id="sv-tb-status" title="Discord RPC"></span>
-      <button class="gear" id="sv-tb-gear" aria-label="Réglages">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
-      </button>
+    // The single floating gear button — no full-width title bar.
+    const fab = document.createElement('button');
+    fab.id = 'sv-fab';
+    fab.setAttribute('aria-label', 'Réglages ScanVerse');
+    fab.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+      <span class="fab-dot" id="sv-fab-dot"></span>
     `;
-    document.body.appendChild(bar);
+    document.body.appendChild(fab);
 
     const backdrop = document.createElement('div');
     backdrop.id = 'sv-modal-backdrop';
@@ -751,6 +788,16 @@
       <div id="sv-modal" role="dialog" aria-modal="true">
         <h2>Réglages ScanVerse</h2>
         <p class="sub">Configure ton compte Discord pour afficher ce que tu lis en activité Rich Presence.</p>
+
+        <div id="sv-update-banner" class="update-banner" style="display:none">
+          <div class="uv-text">
+            <strong id="sv-update-banner-title">Mise à jour disponible</strong>
+            <div id="sv-update-banner-sub" style="margin-top:2px;color:#9090a8;font-size:11.5px"></div>
+            <div class="progress" id="sv-update-progress-wrap" style="display:none"><div class="bar" id="sv-update-progress-bar"></div></div>
+            <div class="progress-text" id="sv-update-progress-text" style="display:none"></div>
+          </div>
+          <button id="sv-update-btn">Installer</button>
+        </div>
 
         <div class="status-line">
           <span class="dot" id="sv-modal-status-dot"></span>
@@ -780,16 +827,18 @@
           <button class="ghost" id="sv-close-btn">Fermer</button>
           <button class="primary" id="sv-save-btn">Enregistrer</button>
         </div>
+
+        <p class="muted small" style="text-align:center;color:#5a5a72;font-size:10.5px;margin-top:12px;letter-spacing:0.05em">ScanVerse Android · v${APP_VERSION}</p>
       </div>
     `;
     document.body.appendChild(backdrop);
 
-    // Wire up the bar & modal
-    document.getElementById('sv-tb-gear').addEventListener('click', openModal);
+    document.getElementById('sv-fab').addEventListener('click', openModal);
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
     document.getElementById('sv-close-btn').addEventListener('click', closeModal);
     document.getElementById('sv-disconnect-btn').addEventListener('click', onDisconnect);
     document.getElementById('sv-save-btn').addEventListener('click', onSaveToken);
+    document.getElementById('sv-update-btn').addEventListener('click', onTriggerUpdate);
 
     const toggleEl = document.getElementById('sv-rpc-toggle');
     toggleEl.addEventListener('click', () => applyRpcEnabled(!rpcEnabled, true));
@@ -821,15 +870,18 @@
   }
 
   function statusRefresh() {
-    const dotBar = document.getElementById('sv-tb-status');
+    const dotFab = document.getElementById('sv-fab-dot');
     const dotModal = document.getElementById('sv-modal-status-dot');
     const txt = document.getElementById('sv-modal-status-text');
     const toggleEl = document.getElementById('sv-rpc-toggle');
     if (toggleEl) toggleEl.classList.toggle('on', rpcEnabled);
-    if (!dotBar || !dotModal || !txt) return;
-    [dotBar, dotModal].forEach(el => {
-      el.classList.remove('connected', 'connecting', 'invalid', 'error');
-      el.classList.add(gateway.status);
+    if (!dotFab || !dotModal || !txt) return;
+    // Update-available has priority over gateway status on the FAB dot —
+    // it's the more action-required signal of the two.
+    const cls = updateInfo ? 'update' : gateway.status;
+    [dotFab, dotModal].forEach(el => {
+      el.classList.remove('connected', 'connecting', 'invalid', 'error', 'update');
+      el.classList.add(cls);
     });
     const statusText = {
       idle: gateway.token ? 'Hors ligne' : 'Aucun token configuré',
@@ -843,10 +895,135 @@
 
   gateway.onStatus(() => statusRefresh());
 
+  // ── In-app updater ───────────────────────────────────────────────────
+  // Polls the public GitHub Releases API at boot. If a newer .apk is
+  // available, we surface a banner inside the settings modal and pulse
+  // the FAB dot violet so the user notices.
+  //
+  // When the user taps "Installer", we hand the asset URL + filename to
+  // window.SVUpdater (a native Java interface in MainActivity). SVUpdater
+  // downloads the APK into the app's cache dir, surfaces progress events
+  // back via window.dispatchEvent('sv:update-progress'), and finally
+  // fires the system PackageInstaller Intent — Android shows its
+  // standard "Install this update?" prompt and replaces the app in place
+  // (same signing key required, which our CI keystore guarantees).
+  let updateInfo = null;
+  let updateState = 'idle'; // idle | downloading | done | error
+
+  function isVersionNewer(latest, current) {
+    const [la = 0, lb = 0, lc = 0] = String(latest).split('.').map(n => parseInt(n, 10) || 0);
+    const [ca = 0, cb = 0, cc = 0] = String(current).split('.').map(n => parseInt(n, 10) || 0);
+    if (la !== ca) return la > ca;
+    if (lb !== cb) return lb > cb;
+    return lc > cc;
+  }
+
+  async function checkForUpdate() {
+    try {
+      const r = await fetch(RELEASES_API, { headers: { 'Accept': 'application/vnd.github+json' } });
+      if (!r.ok) return;
+      const release = await r.json();
+      if (!release?.tag_name || release.draft || release.prerelease) return;
+      const latest = String(release.tag_name).replace(/^v/i, '');
+      if (!isVersionNewer(latest, APP_VERSION)) return;
+      const asset = (release.assets || []).find(a => /\.apk$/i.test(a.name || ''));
+      if (!asset) return;
+      updateInfo = {
+        latest,
+        url: asset.browser_download_url,
+        name: asset.name,
+        size: asset.size,
+      };
+      log('update available →', latest, asset.name);
+      renderUpdateBanner();
+      statusRefresh();
+    } catch (e) {
+      warn('update check failed', e);
+    }
+  }
+
+  function renderUpdateBanner() {
+    const banner = document.getElementById('sv-update-banner');
+    if (!banner) return;
+    if (!updateInfo) { banner.style.display = 'none'; return; }
+    banner.style.display = 'flex';
+    document.getElementById('sv-update-banner-title').textContent =
+      `Mise à jour ${updateInfo.latest} disponible`;
+    document.getElementById('sv-update-banner-sub').textContent =
+      `Tu es sur v${APP_VERSION} · ${fmtBytes(updateInfo.size)}`;
+    const btn = document.getElementById('sv-update-btn');
+    if (updateState === 'downloading') {
+      btn.textContent = '…';
+      btn.disabled = true;
+    } else if (updateState === 'done') {
+      btn.textContent = 'Installer';
+      btn.disabled = false;
+    } else {
+      btn.textContent = 'Installer';
+      btn.disabled = false;
+    }
+    // Also pulse the FAB so the user sees there's something to look at
+    // even before they open settings.
+    document.getElementById('sv-fab')?.classList.toggle('attention', !!updateInfo);
+  }
+
+  function fmtBytes(n) {
+    if (!n || n < 0) return '0 Mo';
+    const mb = n / (1024 * 1024);
+    return `${mb.toFixed(1).replace('.', ',')} Mo`;
+  }
+
+  function onTriggerUpdate() {
+    if (!updateInfo) return;
+    if (!window.SVUpdater?.downloadAndInstall) {
+      // Browser dev fallback — just open the release page in a new tab.
+      window.open(RELEASES_PAGE, '_blank', 'noopener');
+      return;
+    }
+    updateState = 'downloading';
+    document.getElementById('sv-update-progress-wrap').style.display = 'block';
+    document.getElementById('sv-update-progress-text').style.display = 'block';
+    document.getElementById('sv-update-progress-text').textContent = 'Téléchargement…';
+    renderUpdateBanner();
+    try {
+      window.SVUpdater.downloadAndInstall(updateInfo.url, updateInfo.name);
+    } catch (e) {
+      warn('SVUpdater call failed', e);
+      updateState = 'error';
+      renderUpdateBanner();
+    }
+  }
+
+  // Native side calls back via these events (the JavaScriptInterface can
+  // post results onto the WebView with evaluateJavascript that dispatches
+  // a CustomEvent — done in MainActivity).
+  window.addEventListener('sv:update-progress', (ev) => {
+    const { downloaded, total } = ev.detail || {};
+    const bar = document.getElementById('sv-update-progress-bar');
+    const txt = document.getElementById('sv-update-progress-text');
+    if (!bar || !txt) return;
+    const pct = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
+    bar.style.width = pct + '%';
+    txt.textContent = `${fmtBytes(downloaded)} / ${fmtBytes(total)} — ${pct}%`;
+  });
+  window.addEventListener('sv:update-installing', () => {
+    updateState = 'done';
+    const txt = document.getElementById('sv-update-progress-text');
+    if (txt) txt.textContent = 'Ouverture du programme d\'installation…';
+    renderUpdateBanner();
+  });
+  window.addEventListener('sv:update-failed', (ev) => {
+    updateState = 'error';
+    const txt = document.getElementById('sv-update-progress-text');
+    if (txt) txt.textContent = ev.detail?.message || 'Échec du téléchargement';
+    renderUpdateBanner();
+  });
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', injectChrome);
+    document.addEventListener('DOMContentLoaded', () => { injectChrome(); checkForUpdate(); });
   } else {
     injectChrome();
+    checkForUpdate();
   }
 
   log('bridge installed, version', APP_VERSION);
