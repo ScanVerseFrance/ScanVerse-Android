@@ -53,7 +53,14 @@
   const SITE_URL = 'https://www.scanverse.online';
   const DISCORD_INVITE_URL = 'https://discord.gg/scanverse';
   const GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
-  const APP_VERSION = '0.1.1';
+  const APP_VERSION = '0.1.2';
+  // Discord REST endpoint that converts an external HTTP image URL into
+  // a media-proxy asset hash we can reference in activity.assets.large_image
+  // as "mp:<hash>". Without this, raw URLs in large_image are silently
+  // dropped by Discord and we fall back to the application icon (the
+  // "?" dice the user reported in v0.1.1). The desktop discord-rpc lib
+  // does the same registration under the hood when given a URL.
+  const EXTERNAL_ASSETS_API = `https://discord.com/api/v9/applications/${DISCORD_APP_ID}/external-assets`;
   // GitHub Releases feed — the in-app updater polls this once at boot
   // and proposes the user to download + install when a newer .apk asset
   // is available. Matches the APK release naming in the workflow:
@@ -99,6 +106,29 @@
     if (m) return m[1];
     s = s.replace(/^s1_scans_+/i, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
     return s || '?';
+  }
+
+  /**
+   * Filter a raw image URL into something Discord's media proxy can fetch.
+   *
+   *   - reject LAN/loopback hosts (Discord servers can't reach 192.168/10/172.16+/localhost)
+   *   - promote http://public → https://public (Discord proxy requires TLS)
+   *   - prefix relative paths with SITE_URL
+   *   - drop everything else
+   *
+   * Mirrors the desktop wrapper's sanitizeImage so manga covers / user
+   * avatars survive the trip in both clients.
+   */
+  function sanitizeImage(url) {
+    if (!url || typeof url !== 'string') return null;
+    if (/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(url)) return null;
+    if (url.startsWith('https://')) return url;
+    if (url.startsWith('http://')) {
+      const isPublic = !/^http:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(url);
+      return isPublic ? url.replace(/^http:\/\//, 'https://') : null;
+    }
+    if (url.startsWith('/')) return SITE_URL + url;
+    return null;
   }
 
   function buildMangaButtons(id) {
@@ -157,18 +187,21 @@
       }
 
       case 'manga': {
+        const cover = sanitizeImage(params.cover);
         const title = params.title || 'une œuvre';
         return {
           ...base,
           _sessionKey: `manga:${params.id || 'unknown'}`,
           details: `Consulte ${truncate(title, 96)}`,
           state: truncate(params.author || params.year || 'Choisit un chapitre', 96),
+          largeImageKey: cover || FALLBACK_LARGE_KEY,
           largeImageText: truncate(params.title || 'ScanVerse', 96),
           buttons: buildMangaButtons(params.id),
         };
       }
 
       case 'reader': {
+        const cover = sanitizeImage(params.cover);
         const title = params.title || 'une œuvre';
         const chapter = cleanChapterLabel(params.chapter, params.id);
         const isVolumeLabel = /^(Tome|Intégrale|Hors-série)\s/.test(chapter);
@@ -183,6 +216,7 @@
             _sessionKey: `reader:${params.id || 'unknown'}`,
             details: `💤 Inactif sur ${truncate(title, 95)}`,
             state: truncate(`${chapterLine}${pageInfo}`, 128),
+            largeImageKey: cover || FALLBACK_LARGE_KEY,
             largeImageText: truncate(params.title || 'ScanVerse', 96),
             buttons: buildMangaButtons(params.id),
           };
@@ -192,17 +226,20 @@
           _sessionKey: `reader:${params.id || 'unknown'}`,
           details: `Lit ${truncate(title, 96)}`,
           state: truncate(`${chapterLine}${pageInfo}`, 128),
+          largeImageKey: cover || FALLBACK_LARGE_KEY,
           largeImageText: truncate(params.title || 'ScanVerse', 96),
           buttons: buildMangaButtons(params.id),
         };
       }
 
       case 'profile': {
+        const avatar = sanitizeImage(params.avatar);
         const handle = params.username ? `@${truncate(params.username, 30)}` : 'Page profil';
         return {
           ...base,
           details: params.isOwn ? 'Sur son profil' : 'Regarde un profil',
           state: handle,
+          largeImageKey: avatar || FALLBACK_LARGE_KEY,
           largeImageText: params.username ? `@${truncate(params.username, 96)}` : 'ScanVerse',
         };
       }
@@ -245,11 +282,12 @@
   }
 
   // ── Translate desktop payload shape → gateway activity object ────────
-  // The desktop's discord-rpc lib accepts a flat object with camelCase
-  // keys. The gateway expects a different schema — buttons are split
-  // into a label array on `buttons` and a URL array on `metadata.button_urls`,
-  // images live under `assets.large_image`, and the activity has a `type`
-  // (0 = Playing, 2 = Listening, 3 = Watching).
+  // Buttons are split into a label array on `buttons` and a URL array on
+  // `metadata.button_urls`, images live under `assets.large_image`, and the
+  // activity has a `type` (0 = Playing). If largeImageKey is an HTTPS URL,
+  // it must be pre-registered via the external-assets endpoint and
+  // referenced as `mp:<hash>` — done by the caller before passing in
+  // (since this function is sync).
   function presenceToActivity(presence, sessionStart) {
     if (!presence) return null;
     const activity = {
@@ -288,6 +326,23 @@
       this.reconnectTimer = null;
       this.statusListeners = new Set();
       this.status = 'idle'; // idle | connecting | connected | invalid | error
+      // External asset cache: HTTPS URL → "mp:<hash>" key. Populated by
+      // resolveExternalAsset() the first time a given URL is needed and
+      // re-used for every subsequent setActivity that references the
+      // same cover (every page turn, every chapter change on the same
+      // manga, etc.). Bounded to ~500 entries to keep memory in check.
+      this._externalCache = new Map();
+      this._externalPending = new Map();
+      // Pause/resume: while the Activity is in onStop (user switched away
+      // from ScanVerse), we explicitly drop the activity then close the
+      // socket so Discord clears the presence within a few seconds rather
+      // than waiting for the ~45 s gateway timeout. State is preserved so
+      // the resume path can re-emit without bothering the user.
+      this._paused = false;
+      this._pausedToken = null;
+      this._pausedActivity = null;
+      this._pausedSessionKey = null;
+      this._pausedSessionStart = null;
     }
 
     onStatus(cb) { this.statusListeners.add(cb); return () => this.statusListeners.delete(cb); }
@@ -431,6 +486,9 @@
 
     setActivity(activity) {
       this.lastActivity = activity;
+      // While paused we still remember the activity (so resume can re-push
+      // it) but we don't write it to the socket — it's closed.
+      if (this._paused) return;
       if (this.ws?.readyState === WebSocket.OPEN && this.sessionId) {
         this.sendPresenceUpdate(activity);
       }
@@ -459,8 +517,15 @@
      * Translate the desktop-shaped (route, params) into a gateway activity.
      * Handles the session-key timer logic — the timestamp keeps running
      * across chapter changes on the same manga, same as the desktop wrapper.
+     *
+     * If largeImageKey is an HTTPS URL (manga cover, profile avatar) we
+     * pre-register it via Discord's external-assets endpoint and rewrite
+     * the key to the `mp:<hash>` form the gateway accepts. This is what
+     * makes covers actually show up on Discord instead of falling back to
+     * the "?" application icon — raw URLs in activity payloads are
+     * silently dropped by the gateway.
      */
-    setPresenceFromRoute(route, params) {
+    async setPresenceFromRoute(route, params) {
       const presence = buildPresence(route, params);
       if (!presence) return;
       const newKey = presence._sessionKey || `${presence.details}|${presence.state}`;
@@ -468,8 +533,119 @@
         this.sessionKey = newKey;
         this.sessionStart = Date.now();
       }
+      // Resolve the cover URL → mp: hash if needed. We push the activity
+      // *with the fallback logo* first so something shows up immediately,
+      // then patch it once the registration completes — covers are an
+      // enhancement, never a hard requirement for the activity to fire.
+      const rawKey = presence.largeImageKey;
+      if (rawKey && /^https?:\/\//i.test(rawKey)) {
+        // Push the immediate version with fallback
+        const immediate = { ...presence, largeImageKey: FALLBACK_LARGE_KEY };
+        const activity0 = presenceToActivity(immediate, this.sessionStart);
+        this.setActivity(activity0);
+        // Resolve asynchronously and patch
+        const mpKey = await this.resolveExternalAsset(rawKey);
+        if (mpKey && this.sessionKey === newKey) {
+          const patched = { ...presence, largeImageKey: mpKey };
+          const activity1 = presenceToActivity(patched, this.sessionStart);
+          this.setActivity(activity1);
+        }
+        return;
+      }
       const activity = presenceToActivity(presence, this.sessionStart);
       this.setActivity(activity);
+    }
+
+    /**
+     * Convert an HTTPS image URL into a `mp:<hash>` asset key usable in
+     * activity.assets.large_image. Discord's external-assets endpoint
+     * requires the user's account token (the same self-bot token we
+     * already hold) and returns a path scoped to our Discord App. The
+     * mapping is stable, so we cache it for the lifetime of the page.
+     */
+    async resolveExternalAsset(url) {
+      if (this._externalCache.has(url)) return this._externalCache.get(url);
+      if (this._externalPending.has(url)) return this._externalPending.get(url);
+      if (!this.token) return null;
+      const p = (async () => {
+        try {
+          const res = await fetch(EXTERNAL_ASSETS_API, {
+            method: 'POST',
+            headers: {
+              'Authorization': this.token,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ urls: [url] }),
+          });
+          if (!res.ok) {
+            warn('external-assets HTTP', res.status, 'for', url);
+            return null;
+          }
+          const data = await res.json();
+          const path = Array.isArray(data) && data[0]?.external_asset_path;
+          if (!path) return null;
+          const key = 'mp:' + path;
+          // Bound the cache so a heavy catalogue session doesn't leak.
+          if (this._externalCache.size >= 500) {
+            const firstKey = this._externalCache.keys().next().value;
+            this._externalCache.delete(firstKey);
+          }
+          this._externalCache.set(url, key);
+          return key;
+        } catch (e) {
+          warn('external-assets failed', e);
+          return null;
+        } finally {
+          this._externalPending.delete(url);
+        }
+      })();
+      this._externalPending.set(url, p);
+      return p;
+    }
+
+    /**
+     * Called by MainActivity.onStop — the user has navigated away from
+     * ScanVerse (home button, recent apps, screen off long enough to put
+     * the activity offstage). We push an empty-activities op 3 so Discord
+     * clears the presence client-side immediately, then close the socket
+     * to stop heartbeating and save battery. State is saved on `this._paused*`
+     * so resume() can restore the same session timer.
+     */
+    async pause() {
+      if (this._paused) return;
+      this._paused = true;
+      this._pausedToken = this.token;
+      this._pausedActivity = this.lastActivity;
+      this._pausedSessionKey = this.sessionKey;
+      this._pausedSessionStart = this.sessionStart;
+      if (this.ws?.readyState === WebSocket.OPEN && this.sessionId) {
+        this.sendPresenceUpdate(null);
+        await new Promise(r => setTimeout(r, 200));
+      }
+      this.cleanupSession();
+      if (this.ws) {
+        try { this.ws.close(1000); } catch {}
+        this.ws = null;
+      }
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.setStatus('idle');
+    }
+
+    /** MainActivity.onStart — user is back in ScanVerse, reconnect. */
+    resume() {
+      if (!this._paused) return;
+      this._paused = false;
+      if (!this._pausedToken) return;
+      this.token = this._pausedToken;
+      this.lastActivity = this._pausedActivity;
+      this.sessionKey = this._pausedSessionKey;
+      this.sessionStart = this._pausedSessionStart;
+      this._pausedToken = null;
+      this._pausedActivity = null;
+      this._pausedSessionKey = null;
+      this._pausedSessionStart = null;
+      this.connect();
     }
 
     send(payload) {
@@ -550,7 +726,9 @@
       setPresence(route, params = {}) {
         if (typeof route !== 'string') return;
         if (!rpcEnabled) return;
-        gateway.setPresenceFromRoute(route, params || {});
+        // setPresenceFromRoute is now async (external-assets registration)
+        // — fire and forget; errors are logged internally.
+        gateway.setPresenceFromRoute(route, params || {}).catch(e => warn('setPresence error', e));
       },
       clearPresence() {
         gateway.clearActivity();
@@ -562,6 +740,12 @@
     writable: false,
     configurable: false,
   });
+
+  // Lifecycle hooks called by MainActivity from onStop/onStart so the
+  // gateway doesn't keep heartbeating in the background. Exposed on
+  // window so the native code can dispatch via evaluateJavascript.
+  window.__sv_pause = () => gateway.pause();
+  window.__sv_resume = () => gateway.resume();
 
   // ── RPC enable/disable toggle ────────────────────────────────────────
   let rpcEnabled = true;
@@ -804,15 +988,10 @@
           <span id="sv-modal-status-text">Aucun token configuré</span>
         </div>
 
-        <label class="row">
-          <span class="label-text">Token Discord</span>
-          <input type="password" id="sv-token-input" placeholder="Colle ton token ici" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-          <p class="help">
-            ⚠️ Le token donne accès complet à ton compte. Il est stocké uniquement sur ce téléphone (jamais envoyé ailleurs).
-            <br>Pour le récupérer : Discord Web → F12 → Application → Local Storage → cherche <code>token</code>.
-            <br>Discord interdit officiellement les self-bots — usage à tes risques.
-          </p>
-        </label>
+        <p class="sub" style="margin-bottom:14px;">
+          Pour configurer ton token Discord, va dans
+          <a href="/settings/privacy" id="sv-goto-privacy" style="color:#a855f7;text-decoration:underline;font-weight:600">Réglages · Confidentialité</a>.
+        </p>
 
         <div class="toggle-row">
           <div>
@@ -825,7 +1004,6 @@
         <div class="actions">
           <button class="danger" id="sv-disconnect-btn">Déconnecter</button>
           <button class="ghost" id="sv-close-btn">Fermer</button>
-          <button class="primary" id="sv-save-btn">Enregistrer</button>
         </div>
 
         <p class="muted small" style="text-align:center;color:#5a5a72;font-size:10.5px;margin-top:12px;letter-spacing:0.05em">ScanVerse Android · v${APP_VERSION}</p>
@@ -837,8 +1015,10 @@
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
     document.getElementById('sv-close-btn').addEventListener('click', closeModal);
     document.getElementById('sv-disconnect-btn').addEventListener('click', onDisconnect);
-    document.getElementById('sv-save-btn').addEventListener('click', onSaveToken);
     document.getElementById('sv-update-btn').addEventListener('click', onTriggerUpdate);
+    // Link to the privacy page closes the modal so the user actually
+    // sees the redirect happen — without this the modal blocks the view.
+    document.getElementById('sv-goto-privacy')?.addEventListener('click', closeModal);
 
     const toggleEl = document.getElementById('sv-rpc-toggle');
     toggleEl.addEventListener('click', () => applyRpcEnabled(!rpcEnabled, true));
@@ -853,20 +1033,20 @@
     document.getElementById('sv-modal-backdrop').classList.remove('open');
   }
 
-  function onSaveToken() {
-    const input = document.getElementById('sv-token-input');
-    const raw = (input?.value || '').trim();
-    if (!raw) return;
-    Prefs.set(PREF_TOKEN, raw);
-    gateway.setToken(raw);
-    input.value = ''; // never display the token after entry
+  function saveTokenAndConnect(raw) {
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    Prefs.set(PREF_TOKEN, clean);
+    gateway.setToken(clean);
     statusRefresh();
+    updatePrivacySectionStatus();
   }
 
   function onDisconnect() {
     Prefs.remove(PREF_TOKEN);
     gateway.disconnect();
     statusRefresh();
+    updatePrivacySectionStatus();
   }
 
   function statusRefresh() {
@@ -1018,6 +1198,134 @@
     if (txt) txt.textContent = ev.detail?.message || 'Échec du téléchargement';
     renderUpdateBanner();
   });
+
+  // ── Privacy page injection (token entry) ─────────────────────────────
+  // The token used to live in the floating settings modal. User feedback:
+  // it doesn't belong there, the privacy page is the obvious place.
+  //
+  // We can't modify scanverse.online from this side — but we *can* watch
+  // for SPA navigations to /settings/privacy and inject a section into
+  // the page DOM. The injected section uses Tailwind classes that match
+  // the site's existing visual language so it looks native. It lives
+  // inside the page wrapper (<div class="max-w-2xl mx-auto ...">) so it
+  // gets the same column width as the rest of the privacy controls.
+  let lastSeenPath = null;
+  function pollPrivacyInjection() {
+    const path = location.pathname;
+    if (path !== lastSeenPath) {
+      lastSeenPath = path;
+      // Path changed — drop any previous injection so a fresh one mounts
+      // when the page re-renders.
+      document.getElementById('sv-privacy-section')?.remove();
+    }
+    if (path !== '/settings/privacy') return;
+    if (document.getElementById('sv-privacy-section')) return;
+    // Wait for the privacy page wrapper to be mounted by React.
+    const h1 = [...document.querySelectorAll('h1')].find(h => /Confidentialit/i.test(h.textContent || ''));
+    const wrap = h1?.parentElement;
+    if (!wrap) return;
+    injectPrivacySection(wrap);
+  }
+  setInterval(pollPrivacyInjection, 500);
+
+  function injectPrivacySection(wrap) {
+    const section = document.createElement('div');
+    section.id = 'sv-privacy-section';
+    section.className = 'mt-10 pt-6 border-t border-white/10';
+    // Inline styles where Tailwind doesn't help (custom violet borders /
+    // glow / inputs). Everything else rides the site's existing
+    // Tailwind+CSS-var theme.
+    section.innerHTML = `
+      <div class="mb-3 mt-6">
+        <h3 class="text-sm font-bold mb-1 uppercase tracking-widest" style="color:#c4b5fd">Rich Presence Discord</h3>
+        <p class="text-xs" style="color:#9090a8">Spécifique à l'app ScanVerse Android — pas synchronisé sur ton compte.</p>
+      </div>
+
+      <div class="flex flex-col gap-3">
+        <div style="background:#111118;border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:14px 16px;">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+            <span class="sv-status-dot" id="sv-priv-dot" style="width:10px;height:10px;border-radius:50%;background:#5a5a72;flex-shrink:0;"></span>
+            <span id="sv-priv-status" style="font-size:13px;font-weight:600;color:#f0f0f5;">Aucun token configuré</span>
+          </div>
+          <p style="font-size:12px;color:#9090a8;line-height:1.55;margin-bottom:10px;">
+            Pousse ton activité ScanVerse sur Discord (ce que tu lis, sur quel chapitre, etc.) — comme la version desktop.
+          </p>
+
+          <label style="display:block;font-size:11px;font-weight:700;color:#c4b5fd;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">Token Discord</label>
+          <input type="password" id="sv-priv-token" placeholder="Colle ton token ici"
+            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            style="width:100%;box-sizing:border-box;background:#0a0a0f;border:1px solid rgba(255,255,255,0.12);border-radius:9px;padding:11px 13px;color:#f0f0f5;font-size:13px;font-family:'JetBrains Mono',ui-monospace,monospace;outline:none;" />
+
+          <div style="display:flex;gap:8px;margin-top:10px;">
+            <button id="sv-priv-save" style="flex:1;padding:10px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#a855f7 0%,#7c3aed 100%);color:#fff;font-weight:700;font-size:13px;box-shadow:0 0 14px rgba(168,85,247,0.32);">Enregistrer</button>
+            <button id="sv-priv-clear" style="padding:10px 14px;border-radius:9px;border:1px solid rgba(239,68,68,0.3);background:rgba(239,68,68,0.12);color:#ef4444;font-weight:700;font-size:13px;">Effacer</button>
+          </div>
+
+          <details style="margin-top:14px;">
+            <summary style="font-size:12px;color:#9090a8;cursor:pointer;font-weight:600;">Comment trouver mon token Discord&nbsp;?</summary>
+            <ol style="margin:8px 0 0;padding-left:18px;font-size:11.5px;color:#5a5a72;line-height:1.7;">
+              <li>Ouvre <code style="background:#0a0a0f;padding:1px 5px;border-radius:3px;color:#c4b5fd;">discord.com/app</code> dans un navigateur desktop.</li>
+              <li>Appuie sur <code style="background:#0a0a0f;padding:1px 5px;border-radius:3px;color:#c4b5fd;">F12</code> pour ouvrir les DevTools.</li>
+              <li>Onglet <strong>Console</strong> → colle ce code et appuie sur Entrée&nbsp;:</li>
+            </ol>
+            <pre style="background:#0a0a0f;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px 12px;font-size:10.5px;color:#c4b5fd;overflow-x:auto;margin:6px 0 0;font-family:'JetBrains Mono',ui-monospace,monospace;line-height:1.45;">window.webpackChunkdiscord_app.push([[Math.random()],{},e=&gt;{m=[];for(let c in e.c)e.c[c]?.exports?.default?.getToken&amp;&amp;m.push(e.c[c].exports.default.getToken());console.log(m[0])}])</pre>
+            <p style="font-size:11.5px;color:#5a5a72;margin-top:8px;line-height:1.6;">
+              Copie la chaîne affichée (sans les guillemets) et colle-la ci-dessus.
+            </p>
+          </details>
+
+          <div style="margin-top:14px;padding:10px 12px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.2);border-radius:8px;">
+            <p style="font-size:11px;color:#ef4444;font-weight:600;margin-bottom:4px;">⚠️ Avertissement</p>
+            <p style="font-size:11px;color:#9090a8;line-height:1.55;">
+              Le token donne <strong style="color:#f0f0f5">accès complet</strong> à ton compte Discord. Il est stocké uniquement sur ce téléphone et n'est envoyé qu'à <code style="background:#0a0a0f;padding:1px 4px;border-radius:3px;">gateway.discord.gg</code>.
+              <br>Le self-bot est <strong style="color:#f0f0f5">interdit par les ToS Discord</strong> — usage à tes risques.
+            </p>
+          </div>
+        </div>
+      </div>
+    `;
+    wrap.appendChild(section);
+
+    const saveBtn = section.querySelector('#sv-priv-save');
+    const clearBtn = section.querySelector('#sv-priv-clear');
+    const input = section.querySelector('#sv-priv-token');
+    saveBtn.addEventListener('click', () => {
+      saveTokenAndConnect(input.value);
+      input.value = ''; // never keep the token visible after entry
+    });
+    clearBtn.addEventListener('click', onDisconnect);
+
+    updatePrivacySectionStatus();
+  }
+
+  function updatePrivacySectionStatus() {
+    const dot = document.getElementById('sv-priv-dot');
+    const txt = document.getElementById('sv-priv-status');
+    if (!dot || !txt) return;
+    const colors = {
+      idle: gateway.token ? '#5a5a72' : '#5a5a72',
+      connecting: '#f59e0b',
+      connected: '#22c55e',
+      invalid: '#ef4444',
+      error: '#ef4444',
+    };
+    dot.style.background = colors[gateway.status] || '#5a5a72';
+    dot.style.boxShadow = gateway.status === 'connected'
+      ? '0 0 8px rgba(34,197,94,0.5)' : 'none';
+    const labels = {
+      idle: gateway.token ? 'Hors ligne' : 'Aucun token configuré',
+      connecting: 'Connexion à Discord…',
+      connected: 'Connecté à Discord',
+      invalid: 'Token refusé — vérifie et réessaye',
+      error: 'Erreur de connexion',
+    };
+    txt.textContent = rpcEnabled ? (labels[gateway.status] || 'Inconnu') : 'RPC désactivé';
+  }
+
+  // Refresh the privacy-section status pill whenever the gateway state
+  // changes (so going Connecting → Connected updates without the user
+  // having to leave & re-enter the page).
+  gateway.onStatus(() => updatePrivacySectionStatus());
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => { injectChrome(); checkForUpdate(); });

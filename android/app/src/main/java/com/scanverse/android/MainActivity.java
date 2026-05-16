@@ -12,6 +12,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.app.Activity;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.Bridge;
@@ -96,6 +97,65 @@ public class MainActivity extends BridgeActivity {
         // translate scanverse://manga/xxx → https://www.scanverse.online/manga/xxx
         // and let the WebView load that URL.
         handleDeepLinkIntent(getIntent());
+
+        // The OS back button (or back gesture) defaulted to finishing
+        // the Activity, which closed the app even when the user was deep
+        // in the SPA. Override it: if the WebView has history, go back
+        // one entry; otherwise fall through to the default Activity close.
+        // Using OnBackPressedDispatcher (modern API) instead of the
+        // deprecated onBackPressed() so Android 14's predictive back
+        // gesture animates correctly.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView wv = bridge.getWebView();
+                if (wv != null && wv.canGoBack()) {
+                    wv.goBack();
+                    return;
+                }
+                // No history → let the system handle it (closes the Activity).
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
+    }
+
+    /**
+     * onStop fires when ScanVerse goes fully off-screen (home, recents,
+     * another app foregrounded — *not* when the screen merely turns off).
+     * We call __sv_pause() in the WebView which tells the gateway client
+     * to push an empty activity then close the socket, so Discord clears
+     * the presence within ~1 s rather than waiting for its server-side
+     * timeout (~45 s). Without this hook, users reported the activity
+     * lingering on Discord long after they'd left the app.
+     */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        WebView wv = bridge.getWebView();
+        if (wv != null) wv.evaluateJavascript("window.__sv_pause && window.__sv_pause();", null);
+    }
+
+    /** Symmetric to onStop — reconnect the gateway when the user comes back. */
+    @Override
+    protected void onStart() {
+        super.onStart();
+        WebView wv = bridge.getWebView();
+        if (wv != null) wv.evaluateJavascript("window.__sv_resume && window.__sv_resume();", null);
+    }
+
+    /**
+     * Belt-and-braces for cases where Android skips onStop and tears the
+     * Activity down directly (low-memory kill, user swipes from recents).
+     * The evaluateJavascript may not finish before the WebView is
+     * destroyed, but on a clean finish() it usually does.
+     */
+    @Override
+    protected void onDestroy() {
+        WebView wv = bridge.getWebView();
+        if (wv != null) wv.evaluateJavascript("window.__sv_pause && window.__sv_pause();", null);
+        super.onDestroy();
     }
 
     @Override
