@@ -794,14 +794,14 @@
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
         border: 1px solid rgba(255, 255, 255, 0.08);
-        color: #c4b5fd;
+        color: #fca5a5;
         opacity: 0.55;
         transition: opacity 0.16s, background 0.16s, transform 0.08s;
         user-select: none; -webkit-user-select: none;
         cursor: pointer;
       }
       #sv-fab:active { transform: scale(0.92); opacity: 1; }
-      #sv-fab.attention { opacity: 0.95; box-shadow: 0 0 14px rgba(168,85,247,0.45); }
+      #sv-fab.attention { opacity: 0.95; box-shadow: 0 0 14px rgba(230,57,70,0.45); }
       @media (hover: hover) { #sv-fab:hover { opacity: 1; } }
 
       /* The status dot is a small colored disc layered in the
@@ -818,11 +818,11 @@
       #sv-fab .fab-dot.connecting { background: #f59e0b; box-shadow: 0 0 6px rgba(245,158,11,0.6); }
       #sv-fab .fab-dot.invalid, #sv-fab .fab-dot.error { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,0.6); }
       /* Update-available cue — pulse the dot violet. */
-      #sv-fab .fab-dot.update { background: #a855f7; box-shadow: 0 0 8px rgba(168,85,247,0.7); animation: sv-pulse 1.6s ease-in-out infinite; }
+      #sv-fab .fab-dot.update { background: #e63946; box-shadow: 0 0 8px rgba(230,57,70,0.7); animation: sv-pulse 1.6s ease-in-out infinite; }
 
       @keyframes sv-pulse {
-        0%, 100% { box-shadow: 0 0 6px rgba(168,85,247,0.4); }
-        50%      { box-shadow: 0 0 12px rgba(168,85,247,0.9); }
+        0%, 100% { box-shadow: 0 0 6px rgba(230,57,70,0.4); }
+        50%      { box-shadow: 0 0 12px rgba(230,57,70,0.9); }
       }
 
       #sv-modal-backdrop {
@@ -853,7 +853,7 @@
       }
       #sv-modal label.row .label-text {
         display: block; font-size: 12px; font-weight: 700;
-        color: #c4b5fd; text-transform: uppercase; letter-spacing: 0.06em;
+        color: #fca5a5; text-transform: uppercase; letter-spacing: 0.06em;
         margin-bottom: 6px;
       }
       #sv-modal input[type="password"], #sv-modal input[type="text"] {
@@ -865,9 +865,9 @@
         outline: none;
         transition: border-color 0.15s, background 0.15s;
       }
-      #sv-modal input:focus { border-color: #a855f7; background: #15151c; }
+      #sv-modal input:focus { border-color: #e63946; background: #15151c; }
       #sv-modal .help { font-size: 11.5px; color: #5a5a72; margin-top: 6px; line-height: 1.5; }
-      #sv-modal .help a { color: #a855f7; text-decoration: underline; }
+      #sv-modal .help a { color: #e63946; text-decoration: underline; }
 
       #sv-modal .toggle-row {
         display: flex; align-items: center; justify-content: space-between;
@@ -887,7 +887,7 @@
         width: 18px; height: 18px; border-radius: 50%;
         background: #9090a8; transition: transform 0.18s, background 0.15s;
       }
-      #sv-modal .toggle.on { background: #a855f7; }
+      #sv-modal .toggle.on { background: #e63946; }
       #sv-modal .toggle.on::after { transform: translateX(18px); background: #fff; }
 
       #sv-modal .status-line {
@@ -914,13 +914,13 @@
         cursor: pointer; transition: transform 0.08s, background 0.15s;
       }
       #sv-modal button:active { transform: scale(0.97); }
-      #sv-modal button.primary { background: linear-gradient(135deg,#a855f7 0%,#7c3aed 100%); color: #fff; box-shadow: 0 0 14px rgba(168,85,247,0.32); }
+      #sv-modal button.primary { background: linear-gradient(135deg,#e63946 0%,#b91c1c 100%); color: #fff; box-shadow: 0 0 14px rgba(230,57,70,0.32); }
       #sv-modal button.ghost { background: #18181f; color: #9090a8; border: 1px solid rgba(255,255,255,0.08); }
       #sv-modal button.danger { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
 
       #sv-modal .update-banner {
-        background: linear-gradient(135deg, rgba(168,85,247,0.18) 0%, rgba(124,58,237,0.12) 100%);
-        border: 1px solid rgba(168,85,247,0.32);
+        background: linear-gradient(135deg, rgba(230,57,70,0.18) 0%, rgba(185,28,28,0.12) 100%);
+        border: 1px solid rgba(230,57,70,0.32);
         border-radius: 10px;
         padding: 12px 14px;
         margin-bottom: 14px;
@@ -928,10 +928,10 @@
         gap: 10px;
       }
       #sv-modal .update-banner .uv-text { font-size: 12.5px; color: #f0f0f5; }
-      #sv-modal .update-banner .uv-text strong { color: #c4b5fd; }
+      #sv-modal .update-banner .uv-text strong { color: #fca5a5; }
       #sv-modal .update-banner button {
         padding: 7px 12px; font-size: 12px;
-        background: #a855f7; color: #fff; border: none;
+        background: #e63946; color: #fff; border: none;
         border-radius: 7px; font-weight: 700;
       }
 
@@ -941,7 +941,7 @@
       }
       #sv-modal .progress .bar {
         height: 100%; width: 0%;
-        background: linear-gradient(90deg, #a855f7 0%, #f59e0b 100%);
+        background: linear-gradient(90deg, #e63946 0%, #f59e0b 100%);
         transition: width 0.18s ease;
       }
       #sv-modal .progress-text {
@@ -990,7 +990,7 @@
 
         <p class="sub" style="margin-bottom:14px;">
           Pour configurer ton token Discord, va dans
-          <a href="/settings/privacy" id="sv-goto-privacy" style="color:#a855f7;text-decoration:underline;font-weight:600">Réglages · Confidentialité</a>.
+          <a href="/settings/privacy" id="sv-goto-privacy" style="color:#e63946;text-decoration:underline;font-weight:600">Réglages · Confidentialité</a>.
         </p>
 
         <div class="toggle-row">
@@ -1237,7 +1237,7 @@
     // Tailwind+CSS-var theme.
     section.innerHTML = `
       <div class="mb-3 mt-6">
-        <h3 class="text-sm font-bold mb-1 uppercase tracking-widest" style="color:#c4b5fd">Rich Presence Discord</h3>
+        <h3 class="text-sm font-bold mb-1 uppercase tracking-widest" style="color:#fca5a5">Rich Presence Discord</h3>
         <p class="text-xs" style="color:#9090a8">Spécifique à l'app ScanVerse Android — pas synchronisé sur ton compte.</p>
       </div>
 
@@ -1251,24 +1251,24 @@
             Pousse ton activité ScanVerse sur Discord (ce que tu lis, sur quel chapitre, etc.) — comme la version desktop.
           </p>
 
-          <label style="display:block;font-size:11px;font-weight:700;color:#c4b5fd;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">Token Discord</label>
+          <label style="display:block;font-size:11px;font-weight:700;color:#fca5a5;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">Token Discord</label>
           <input type="password" id="sv-priv-token" placeholder="Colle ton token ici"
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             style="width:100%;box-sizing:border-box;background:#0a0a0f;border:1px solid rgba(255,255,255,0.12);border-radius:9px;padding:11px 13px;color:#f0f0f5;font-size:13px;font-family:'JetBrains Mono',ui-monospace,monospace;outline:none;" />
 
           <div style="display:flex;gap:8px;margin-top:10px;">
-            <button id="sv-priv-save" style="flex:1;padding:10px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#a855f7 0%,#7c3aed 100%);color:#fff;font-weight:700;font-size:13px;box-shadow:0 0 14px rgba(168,85,247,0.32);">Enregistrer</button>
+            <button id="sv-priv-save" style="flex:1;padding:10px 14px;border-radius:9px;border:none;background:linear-gradient(135deg,#e63946 0%,#b91c1c 100%);color:#fff;font-weight:700;font-size:13px;box-shadow:0 0 14px rgba(230,57,70,0.32);">Enregistrer</button>
             <button id="sv-priv-clear" style="padding:10px 14px;border-radius:9px;border:1px solid rgba(239,68,68,0.3);background:rgba(239,68,68,0.12);color:#ef4444;font-weight:700;font-size:13px;">Effacer</button>
           </div>
 
           <details style="margin-top:14px;">
             <summary style="font-size:12px;color:#9090a8;cursor:pointer;font-weight:600;">Comment trouver mon token Discord&nbsp;?</summary>
             <ol style="margin:8px 0 0;padding-left:18px;font-size:11.5px;color:#5a5a72;line-height:1.7;">
-              <li>Ouvre <code style="background:#0a0a0f;padding:1px 5px;border-radius:3px;color:#c4b5fd;">discord.com/app</code> dans un navigateur desktop.</li>
-              <li>Appuie sur <code style="background:#0a0a0f;padding:1px 5px;border-radius:3px;color:#c4b5fd;">F12</code> pour ouvrir les DevTools.</li>
+              <li>Ouvre <code style="background:#0a0a0f;padding:1px 5px;border-radius:3px;color:#fca5a5;">discord.com/app</code> dans un navigateur desktop.</li>
+              <li>Appuie sur <code style="background:#0a0a0f;padding:1px 5px;border-radius:3px;color:#fca5a5;">F12</code> pour ouvrir les DevTools.</li>
               <li>Onglet <strong>Console</strong> → colle ce code et appuie sur Entrée&nbsp;:</li>
             </ol>
-            <pre style="background:#0a0a0f;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px 12px;font-size:10.5px;color:#c4b5fd;overflow-x:auto;margin:6px 0 0;font-family:'JetBrains Mono',ui-monospace,monospace;line-height:1.45;">window.webpackChunkdiscord_app.push([[Math.random()],{},e=&gt;{m=[];for(let c in e.c)e.c[c]?.exports?.default?.getToken&amp;&amp;m.push(e.c[c].exports.default.getToken());console.log(m[0])}])</pre>
+            <pre style="background:#0a0a0f;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:10px 12px;font-size:10.5px;color:#fca5a5;overflow-x:auto;margin:6px 0 0;font-family:'JetBrains Mono',ui-monospace,monospace;line-height:1.45;">window.webpackChunkdiscord_app.push([[Math.random()],{},e=&gt;{m=[];for(let c in e.c)e.c[c]?.exports?.default?.getToken&amp;&amp;m.push(e.c[c].exports.default.getToken());console.log(m[0])}])</pre>
             <p style="font-size:11.5px;color:#5a5a72;margin-top:8px;line-height:1.6;">
               Copie la chaîne affichée (sans les guillemets) et colle-la ci-dessus.
             </p>
