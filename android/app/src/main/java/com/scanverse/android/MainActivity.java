@@ -131,7 +131,7 @@ public class MainActivity extends BridgeActivity {
      * lingering on Discord long after they'd left the app.
      */
     @Override
-    protected void onStop() {
+    public void onStop() {
         super.onStop();
         WebView wv = bridge.getWebView();
         if (wv != null) wv.evaluateJavascript("window.__sv_pause && window.__sv_pause();", null);
@@ -139,7 +139,7 @@ public class MainActivity extends BridgeActivity {
 
     /** Symmetric to onStop — reconnect the gateway when the user comes back. */
     @Override
-    protected void onStart() {
+    public void onStart() {
         super.onStart();
         WebView wv = bridge.getWebView();
         if (wv != null) wv.evaluateJavascript("window.__sv_resume && window.__sv_resume();", null);
@@ -152,7 +152,7 @@ public class MainActivity extends BridgeActivity {
      * destroyed, but on a clean finish() it usually does.
      */
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         WebView wv = bridge.getWebView();
         if (wv != null) wv.evaluateJavascript("window.__sv_pause && window.__sv_pause();", null);
         super.onDestroy();
