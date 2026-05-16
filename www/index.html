@@ -1,0 +1,57 @@
+<!--
+  Capacitor needs a non-empty webDir even when `server.url` points at a
+  remote site. Capacitor copies this dir into the Android assets and uses
+  it as a fallback if the network is unreachable on first boot.
+
+  In normal operation the WebView immediately loads scanverse.online and
+  this file is never displayed.
+-->
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0a0f" />
+  <title>ScanVerse</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0a0a0f;
+      color: #f0f0f5;
+      font-family: system-ui, -apple-system, 'Roboto', sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .logo {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.8px;
+    }
+    .logo .v { color: #a855f7; }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(168,85,247,0.2);
+      border-top-color: #a855f7;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    .label {
+      color: #5a5a72;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="logo">Scan<span class="v">Verse</span></div>
+  <div class="spinner"></div>
+  <div class="label">Chargement…</div>
+</body>
+</html>

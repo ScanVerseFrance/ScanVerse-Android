@@ -1,0 +1,91 @@
+name: Build & Release (Android APK)
+
+# Builds a signed release APK and attaches it to a GitHub Release.
+#
+# Trigger:
+#   - push a tag matching v* (e.g. `git tag v0.1.1 && git push --tags`)
+#   - or run manually from the Actions UI (workflow_dispatch)
+#
+# The APK is signed with the project-local scanverse.keystore checked into
+# android/app/. This keeps signature continuity across CI builds — users
+# can update the app from one version to the next without uninstalling.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # The ubuntu-latest runner ships with the Android SDK pre-installed,
+      # but components like build-tools / platforms get pulled on demand
+      # via the Gradle build. setup-android validates the SDK is licensed
+      # and reachable from $ANDROID_HOME.
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install npm dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Sync Capacitor (copy www/ into android/app/src/main/assets/public)
+        run: npx cap sync android
+
+      - name: Make gradlew executable
+        run: chmod +x android/gradlew
+
+      - name: Build signed release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK with version tag
+        id: rename
+        run: |
+          mkdir -p out
+          SRC=android/app/build/outputs/apk/release/app-release.apk
+          # ${{ github.ref_name }} is the tag name (v0.1.0) for tag pushes,
+          # or the branch name for workflow_dispatch — strip the leading "v"
+          # if present so the artefact reads "ScanVerse-0.1.0.apk".
+          VER="${{ github.ref_name }}"
+          VER="${VER#v}"
+          DST="out/ScanVerse-${VER}.apk"
+          cp "$SRC" "$DST"
+          ls -lh "$DST"
+          echo "apk_path=$DST" >> $GITHUB_OUTPUT
+
+      - name: Upload APK as CI artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScanVerse-Android-${{ github.ref_name }}
+          path: ${{ steps.rename.outputs.apk_path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          files: ${{ steps.rename.outputs.apk_path }}

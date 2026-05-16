@@ -1,0 +1,26 @@
+{
+  "appId": "com.scanverse.android",
+  "appName": "ScanVerse",
+  "webDir": "www",
+  "server": {
+    "url": "https://www.scanverse.online",
+    "androidScheme": "https",
+    "cleartext": false,
+    "allowNavigation": [
+      "scanverse.online",
+      "*.scanverse.online",
+      "discord.com",
+      "*.discord.com",
+      "*.discordapp.com",
+      "*.discordapp.net",
+      "fonts.googleapis.com",
+      "fonts.gstatic.com"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#0a0a0f",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
